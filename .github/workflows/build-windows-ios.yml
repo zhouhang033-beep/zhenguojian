@@ -1,0 +1,128 @@
+name: Build Windows x64 & iOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: '构建版本 (all=真果鉴全源 / hongguo=红果鉴 / languo=蓝果鉴)'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - hongguo
+          - languo
+      build_windows:
+        description: '构建 Windows x64 绿色版 (.zip)'
+        required: true
+        default: true
+        type: boolean
+      build_ios:
+        description: '构建 iOS 无签名包 (.ipa)'
+        required: true
+        default: true
+        type: boolean
+
+env:
+  GOPROXY: https://proxy.golang.org,direct
+  GOSUMDB: sum.golang.org
+
+jobs:
+  build-windows:
+    name: Windows x64 (${{ inputs.edition }})
+    if: ${{ inputs.build_windows }}
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.1'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.4'
+          channel: 'stable'
+          cache: true
+
+      - name: Ensure MinGW-w64 GCC in PATH
+        shell: pwsh
+        run: |
+          if (-not (Get-Command x86_64-w64-mingw32-gcc -ErrorAction SilentlyContinue) -and -not (Get-Command gcc -ErrorAction SilentlyContinue)) {
+            $candidates = @(
+              'C:\msys64\mingw64\bin',
+              'C:\ProgramData\mingw64\mingw64\bin',
+              'C:\mingw64\bin'
+            )
+            foreach ($dir in $candidates) {
+              if (Test-Path "$dir\gcc.exe") {
+                Add-Content -Path $env:GITHUB_PATH -Value $dir
+                Write-Output "Added $dir to PATH"
+                break
+              }
+            }
+          }
+          gcc --version
+
+      - name: Build Windows x64 package
+        shell: pwsh
+        run: |
+          python scripts/build_windows.py --edition "${{ inputs.edition }}"
+
+      - name: Upload Windows x64 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zhenguojian-${{ inputs.edition }}-windows-x64
+          path: dist/windows/*
+          if-no-files-found: error
+
+  build-ios:
+    name: iOS Unsigned IPA (${{ inputs.edition }})
+    if: ${{ inputs.build_ios }}
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.1'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.4'
+          channel: 'stable'
+          cache: true
+
+      - name: Ensure CocoaPods
+        run: |
+          if ! command -v pod >/dev/null 2>&1; then
+            brew install cocoapods
+          fi
+          pod --version
+
+      - name: Build iOS unsigned IPA
+        run: |
+          python3 scripts/build_ios.py --edition "${{ inputs.edition }}"
+
+      - name: Upload iOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zhenguojian-${{ inputs.edition }}-ios-unsigned
+          path: dist/ios/*
+          if-no-files-found: error
